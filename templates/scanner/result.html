@@ -206,7 +206,7 @@
                     <span style="font-size: 0.85rem; font-weight: 600; color: #475569;">/ {{ med.price_verification.pack_unit|default:"tablet" }}</span>
                   </div>
                   <div style="font-size: 0.78rem; color: #64748b; font-weight: 500; margin-top: 2px;">
-                    ₹ {{ med.price_verification.package_price_inr|default:med.price|floatformat:2 }} for strip of {{ med.price_verification.pack_quantity|default:10 }} {{ med.price_verification.pack_unit|default:"tablet" }}s
+                    ₹ {{ med.price_verification.package_price_inr|default:med.price|floatformat:2 }} for {% if med.price_verification.pack_unit == 'bottle' or med.price_verification.pack_unit == 'vial' or med.price_verification.pack_unit == 'tube' %}{{ med.price_verification.pack_quantity|default:1 }} {{ med.price_verification.pack_unit|default:"bottle" }}{% if med.price_verification.pack_quantity|default:1 != 1 %}s{% endif %}{% else %}strip of {{ med.price_verification.pack_quantity|default:10 }} {{ med.price_verification.pack_unit|default:"tablet" }}s{% endif %}
                     {% if med.price_verification.source_url %}
                     &bull; <a href="{{ med.price_verification.source_url }}" target="_blank" rel="noopener" style="color: #0284c7; text-decoration: underline;">Verified ({{ med.price_verification.source_name|default:"Listing" }})</a>
                     {% elif med.price_verification.source_name %}
@@ -325,7 +325,7 @@
                           <span style="font-size: 0.85rem; font-weight: 600; color: #475569;">/ {{ med.price_verification.pack_unit|default:"tablet" }}</span>
                         </div>
                         <div style="font-size: 0.78rem; color: #64748b; font-weight: 500; margin-top: 2px;">
-                          ₹ {{ med.price_verification.package_price_inr|default:med.price|floatformat:2 }} for strip of {{ med.price_verification.pack_quantity|default:10 }} {{ med.price_verification.pack_unit|default:"tablet" }}s
+                          ₹ {{ med.price_verification.package_price_inr|default:med.price|floatformat:2 }} for {% if med.price_verification.pack_unit == 'bottle' or med.price_verification.pack_unit == 'vial' or med.price_verification.pack_unit == 'tube' %}{{ med.price_verification.pack_quantity|default:1 }} {{ med.price_verification.pack_unit|default:"bottle" }}{% if med.price_verification.pack_quantity|default:1 != 1 %}s{% endif %}{% else %}strip of {{ med.price_verification.pack_quantity|default:10 }} {{ med.price_verification.pack_unit|default:"tablet" }}s{% endif %}
                           {% if med.price_verification.source_url %}
                           &bull; <a href="{{ med.price_verification.source_url }}" target="_blank" rel="noopener" style="color: #0284c7; text-decoration: underline;">Verified ({{ med.price_verification.source_name|default:"Listing" }})</a>
                           {% elif med.price_verification.source_name %}

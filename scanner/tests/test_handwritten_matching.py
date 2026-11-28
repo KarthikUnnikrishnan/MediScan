@@ -22,6 +22,25 @@ class HandwrittenLineMatchingTests(SimpleTestCase):
             "times": [{"name": "Times 100mg/2mg Tablet", "brand": "TIMES", "salt": "nimesulide + tizanidine", "score": 100.0}],
             "oelcon": [{"name": "Delcon Syrup", "brand": "DELCON", "salt": "chlorpheniramine (2mg/5ml) + phenylephrine (5mg/5ml)", "score": 83.3}],
             "levouni": [{"name": "Levofun 125mg Syrup", "brand": "LEVOFUN", "salt": "levofloxacin (125mg)", "score": 85.7}],
+            "azee": [
+                {"name": "Azee 500 Tablet", "brand": "AZEE", "salt": "azithromycin (500mg)", "score": 100.0},
+                {"name": "Azee 250 Tablet", "brand": "AZEE", "salt": "azithromycin (250mg)", "score": 100.0},
+            ],
+            "tazee": [{"name": "Tazee 1000mg Injection", "brand": "TAZEE", "salt": "", "score": 100.0}],
+            "dolo": [{"name": "Dolo 650 Tablet", "brand": "DOLO", "salt": "paracetamol (650mg)", "score": 100.0}],
+            "pand": [{"name": "Pan-D Capsule PR", "brand": "PAN-D", "salt": "domperidone (30mg) + pantoprazole (40mg)", "score": 100.0}],
+            "actemia": [
+                {"name": "ACTEMRA 400 MG INJECTION", "brand": "ACTEMRA", "salt": "tocilizumab (400mg)", "score": 85.7},
+                {"name": "ACTEMRA 200 MG INJECTION", "brand": "ACTEMRA", "salt": "tocilizumab (200mg)", "score": 85.7},
+                {"name": "Acema 50mg Injection", "brand": "ACEMA", "salt": "", "score": 83.3},
+            ],
+            "remdec": [{"name": "Aredec 50 Injection", "brand": "AREDEC", "salt": "", "score": 83.3}],
+            "agep": [{"name": "Age-P Tablet", "brand": "AGE-P", "salt": "methylcobalamin (750mcg) + pregabalin (75mg)", "score": 100.0}],
+            "ocid": [{"name": "Ocid 20 Capsule", "brand": "OCID", "salt": "omeprazole (20mg)", "score": 100.0}],
+            "oflazestoz": [
+                {"name": "Oflazest 200mg Tablet", "brand": "OFLAZEST", "salt": "ofloxacin (200mg)", "score": 88.9},
+                {"name": "Oflazest OZ 200mg/500mg Tablet", "brand": "OFLAZEST", "salt": "ofloxacin (200mg) + ornidazole (500mg)", "score": 88.9},
+            ],
         }
         return catalogue.get(key, [])
 
@@ -77,3 +96,55 @@ class HandwrittenLineMatchingTests(SimpleTestCase):
 
         self.assertEqual(result["level"], "likely")
         self.assertEqual(result["medicine"]["name"], "Lipitor 10mg Tablet")
+
+    def test_single_letter_t_prefix_maps_to_tablet_not_merged_brand(self):
+        res_azee = parse_line(["T.", "Azee", "500", "days", "480"], matcher=self.matcher)
+        self.assertTrue(res_azee["is_medicine"])
+        self.assertEqual(res_azee["read"], "Azee")
+        self.assertEqual(res_azee["candidates"][0]["name"], "Azee 500 Tablet")
+        self.assertIsNone(res_azee["duration"])
+
+        res_dolo = parse_line(["T", "Dolo", "Gso", "nos"], matcher=self.matcher)
+        self.assertTrue(res_dolo["is_medicine"])
+        self.assertEqual(res_dolo["read"], "Dolo")
+        self.assertEqual(res_dolo["candidates"][0]["name"], "Dolo 650 Tablet")
+
+    def test_tab_prefix_allows_capsule_product_like_pan_d(self):
+        result = parse_line(["before", "of", "Tab", ".", "Pan-D", "2", "Omg", "X", "5days"], matcher=self.matcher)
+        self.assertTrue(result["is_medicine"])
+        self.assertEqual(result["candidates"][0]["name"], "Pan-D Capsule PR")
+
+    def test_injection_fuzzy_top_brand_and_dose_disambiguation(self):
+        result = parse_line(
+            ["Injection", "Actemia", "400", "Omig", "OD", "X-2"],
+            matcher=self.matcher,
+            word_confidences=[0.999, 0.984, 0.908, 0.601, 0.991, 0.843],
+        )
+        self.assertTrue(result["is_medicine"])
+        self.assertEqual([c["name"] for c in result["candidates"]], ["ACTEMRA 400 MG INJECTION"])
+
+    def test_short_duration_and_low_conf_false_positives_are_rejected(self):
+        agep_res = parse_line(["their", "agep", "of", "2", "days"], matcher=self.matcher)
+        self.assertFalse(agep_res["is_medicine"])
+
+        ocid_res = parse_line(["Arthakine", "dioxyl", "over", "O-Cid", "Capsule"], matcher=self.matcher, word_confidences=[0.498, 0.578, 0.681, 0.681, 0.75])
+        self.assertFalse(ocid_res["is_medicine"])
+
+        remdec_res = parse_line(["Adv", "Injection", "Remdec", "200", "mg", "STAT"], matcher=self.matcher)
+        self.assertFalse(remdec_res["is_medicine"])
+
+        tossrid_res = parse_line(
+            ["syp", "Levouni", "3", "mL", "tos", "sd"],
+            matcher=lambda t: [{"name": "Tossrid Syrup", "brand": "TOSSRID", "salt": "", "score": 83.3}] if "tos" in t.lower() else [],
+            word_confidences=[0.922, 0.772, 0.842, 0.849, 0.874],
+        )
+        self.assertFalse(tossrid_res["is_medicine"])
+
+    def test_long_high_confidence_unique_brand_rescue(self):
+        result = parse_line(
+            ["oflazestoz", "Disoprazole"],
+            matcher=self.matcher,
+            word_confidences=[0.833, 0.625],
+        )
+        self.assertTrue(result["is_medicine"])
+        self.assertEqual(result["candidates"][0]["name"], "Oflazest OZ 200mg/500mg Tablet")

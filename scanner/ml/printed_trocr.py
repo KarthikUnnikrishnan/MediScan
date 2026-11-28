@@ -89,8 +89,10 @@ class PrintedTrOCR:
         # Keep more regions when GPU inference is available. On CPU, a smaller
         # batch avoids minutes of autoregressive decoding on dense packaging.
         valid_boxes.sort(key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), reverse=True)
-        max_boxes = 8 if self.dev == "cpu" else 14
+        max_boxes = 12 if self.dev == "cpu" else 22
         selected_boxes = valid_boxes[:max_boxes]
+        # Restore natural top-to-bottom, left-to-right reading order after area selection
+        selected_boxes.sort(key=lambda b: (b[1] // 20, b[0]))
 
         crops = [img.crop((max(0, x0 - self.pad), max(0, y0 - self.pad), min(W, x1 + self.pad), min(H, y1 + self.pad)))
                  for x0, y0, x1, y1 in selected_boxes]

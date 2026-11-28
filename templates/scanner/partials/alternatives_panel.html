@@ -120,7 +120,7 @@
     Other brands with the same composition
   </div>
   <div class="alt-section-sub">
-    Prices are shown without savings because the scanned pack price is unknown.
+    {% if mode == 'prescription' %}Same-composition brands for comparison.{% else %}Prices are shown without savings because the scanned pack price is unknown.{% endif %}
   </div>
   {% if alternatives %}
     {% for alt in alternatives|slice:":5" %}

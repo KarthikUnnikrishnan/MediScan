@@ -50,7 +50,9 @@ _KNOWN_ACTIVE_NAMES = [
     'salbutamol', 'budesonide', 'formoterol', 'montelukast', 'theophylline',
     'dextromethorphan', 'chlorpheniramine', 'phenylephrine', 'ambroxol',
     'domperidone', 'ondansetron', 'ranitidine', 'famotidine', 'dicyclomine', 'doxylamine',
-    'mefenamic acid',
+    'mefenamic acid', 'celecoxib', 'povidone iodine', 'ornidazole', 'tocilizumab',
+    'chlorhexidine', 'chlorhexidine gluconate', 'remdesivir', 'nimesulide',
+    'thiocolchicoside', 'clidinium', 'chlordiazepoxide',
 ]
 
 # Regex to capture: [Ingredient Name] ( [Strength] [Unit] )
@@ -242,13 +244,24 @@ def parse_salt(salt_str: Optional[str]) -> List[Dict[str, Any]]:
         display_name = clean_display_ingredient(raw_name)
         canonical = normalize_ingredient_name(display_name)
         
-        # If display name is empty (orphaned block), skip or mark invalid
-        if not display_name and not canonical:
+        # Reject orphaned numbers/symbols (e.g. "15" left over after stripping "Capsules")
+        if not re.search(r'[a-zA-Z]{2,}', display_name or canonical):
             continue
+        # If an over-broad capture swept marketing/pack words before a known active
+        # (e.g. "Antiseptic Betadine Povidone-Iodine 120 ml ... 10%"), clamp to the known active.
+        if len(display_name.split()) > 4:
+            if canonical in _KNOWN_ACTIVE_NAMES or canonical in _SYNONYM_MAP.values():
+                display_name = canonical
+            else:
+                continue
 
         # Clean unit: e.g. "mg / 5ml" -> "mg/5ml", "% w/w" -> "% w/w"
         unit_clean = re.sub(r'\s*/\s*', '/', raw_unit.lower())
         unit_clean = re.sub(r'\s+', ' ', unit_clean).strip()
+
+        # Standalone "ml" (e.g. "120 ml" bottle size) is a pack volume, not an active ingredient strength
+        if unit_clean == "ml" and canonical not in _KNOWN_ACTIVE_NAMES:
+            continue
 
         # Numeric strength conversion
         try:

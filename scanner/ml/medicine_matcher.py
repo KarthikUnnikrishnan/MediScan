@@ -692,9 +692,18 @@ def decide_result(pack: Dict[str, Any], candidates: List[Dict[str, Any]]) -> Dic
         ("loratadine", r"loratadine"),
         ("levocetirizine", r"levocetirizine"),
         ("paracetamol", r"paracetamol"),
+        ("celecoxib", r"celecoxib"),
+        ("metronidazole", r"metronidazole"),
+        ("cetirizine", r"cetirizine"),
+        ("povidone iodine", r"povidone[\s\-]+(?:iodine|lodine)"),
     ]
+    from .salt_parser import _KNOWN_ACTIVE_NAMES
+    known_active_set = set(_KNOWN_ACTIVE_NAMES)
+    has_only_known_multi = len(pack_salts) > 1 and all(
+        (x.get("canonical_name") or "").lower() in known_active_set for x in pack_salts
+    )
     for canonical, pattern in active_patterns:
-        if len(pack_salts) > 1:
+        if has_only_known_multi:
             break
         matches = list(re.finditer(pattern, filtered, re.I))
         if not matches:
@@ -702,13 +711,22 @@ def decide_result(pack: Dict[str, Any], candidates: List[Dict[str, Any]]) -> Dic
         quantities = []
         for match in matches:
             nearby = filtered[max(0, match.start() - 30):match.end() + 65]
-            quantities.extend((int(m.group(1)), m.start()) for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(mg|mcg)\b", nearby, re.I))
+            for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(mg|mcg|%)\b|(\d+(?:\.\d+)?)\s*(%)", nearby, re.I):
+                val_str = m.group(1) or m.group(3)
+                unit_str = (m.group(2) or m.group(4) or "mg").lower()
+                val_num = float(val_str)
+                quantities.append((int(val_num) if val_num.is_integer() else val_num, unit_str))
+            if not quantities:
+                # Handle inverted OCR order across boxes like "MG\n500"
+                inv = re.search(r"\b(mg|mcg)\s+(\d+(?:\.\d+)?)\b", nearby, re.I)
+                if inv:
+                    val_num = float(inv.group(2))
+                    quantities.append((int(val_num) if val_num.is_integer() else val_num, inv.group(1).lower()))
         if quantities:
             # Prefer the labeled composition strength, which is normally the
             # final ingredient-strength pair; exclude daily-dose boilerplate above.
-            value = max(quantities, key=lambda pair: pair[0])[0]
+            value, unit = max(quantities, key=lambda pair: pair[0])
             label = canonical.title()
-            unit = "mcg" if re.search(rf"{pattern}.{{0,50}}{value}\s*mcg", filtered, re.I) else "mg"
             pack_salts = [{"ingredient": label, "canonical_name": canonical, "strength": str(value), "unit": unit}]
             break
     # Several box labels list this combination with an ampersand, followed by
@@ -768,14 +786,23 @@ def decide_result(pack: Dict[str, Any], candidates: List[Dict[str, Any]]) -> Dic
             for x in parsed if x.get("canonical_name") or x.get("ingredient")
         }
 
+    def _norm_unit(u: str) -> str:
+        u_l = str(u or "mg").strip().lower()
+        if u_l.startswith("%"):
+            return "%"
+        return u_l
+
     def same_strength(med: Dict[str, Any]) -> bool:
         parsed = med.get("parsed_salt") or parse_salt(med.get("salt", ""))
         candidate_strengths = {
             (x.get("canonical_name") or normalize_ingredient_name(x.get("ingredient", ""))).lower():
-            (str(x.get("strength", "")).strip(), str(x.get("unit", "mg")).lower())
+            (str(x.get("strength", "")).strip(), _norm_unit(x.get("unit", "mg")))
             for x in parsed if x.get("canonical_name") or x.get("ingredient")
         }
-        return bool(pack_strengths) and all(candidate_strengths.get(k) == v for k, v in pack_strengths.items())
+        return bool(pack_strengths) and all(
+            candidate_strengths.get(k) == (v[0], _norm_unit(v[1]))
+            for k, v in pack_strengths.items()
+        )
 
     def pack_label_name() -> str:
         """Build a readable detected-medicine heading from printed composition."""
@@ -847,7 +874,7 @@ def decide_result(pack: Dict[str, Any], candidates: List[Dict[str, Any]]) -> Dic
         level = "likely"
         message = "Strength mismatch: the brand and active ingredients match, but the dosage strength does not."
     elif valid:
-        safe_read_brand = brand if guarded_brand and re.search(r"\d", brand) else ""
+        safe_read_brand = brand if (guarded_brand and brand_code) else ""
         chosen = {"id": None, "name": safe_read_brand or pack_display_name, "brand": safe_read_brand,
                   "detected_name": pack_display_name, "salt": ", ".join(
                       f"{x.get('ingredient', x.get('canonical_name', '')).title()} {x.get('strength', '')} {x.get('unit', 'mg')}".strip() for x in pack_salts),
@@ -856,7 +883,7 @@ def decide_result(pack: Dict[str, Any], candidates: List[Dict[str, Any]]) -> Dic
         level = "composition_match"
         message = "Composition match. Read from the pack; brand identity was not confirmed."
     elif pack_keys:
-        safe_read_brand = brand if guarded_brand and re.search(r"\d", brand) else ""
+        safe_read_brand = brand if (guarded_brand and brand_code) else ""
         chosen = {
             "id": None, "name": safe_read_brand or pack_display_name, "brand": safe_read_brand,
             "detected_name": pack_display_name, "salt": ", ".join(
@@ -1175,6 +1202,19 @@ def match_printed_lines(
         intra_pref = 0.0
         if '+' in cand_salt and '+' not in full_text and len(salt_matched_words) <= 1:
             intra_pref = -15.0
+
+        # Prefer rows whose dosage form matches a form word printed on the pack
+        # (e.g. Betadine Solution over Betadine Ointment; Flagyl Tablet over Solution)
+        for form_kw, pack_pat in (
+            ("TABLET", r"\bTABLETS?\b"), ("CAPSULE", r"\bCAPSULES?\b"),
+            ("SYRUP", r"\bSYRUP\b"), ("SUSPENSION", r"\bSUSPENSION\b"),
+            ("SOLUTION", r"\bSOLUTION\b"), ("OINTMENT", r"\bOINTMENT\b"),
+            ("CREAM", r"\bCREAM\b"), ("GEL", r"\bGEL\b"),
+            ("DROPS", r"\bDROPS?\b"), ("INJECTION", r"\bINJECTION\b"),
+        ):
+            if form_kw in cand_name and re.search(pack_pat, full_text):
+                intra_pref += 8.0
+                break
 
         corroborated = bool(salt_matched or strength_matched)
         confident = bool(score >= cutoff)

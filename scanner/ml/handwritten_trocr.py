@@ -11,12 +11,12 @@ import torch
 from PIL import Image
 
 FORMS = {
-    "tab", "tab.", "tabs", "tablet", "tablets",
-    "cap", "cap.", "caps", "capsule", "capsules",
-    "syp", "syp.", "syr", "syr.", "syrup",
+    "t", "t.", "tab", "tab.", "tabs", "tablet", "tablets",
+    "c", "c.", "cap", "cap.", "caps", "capsule", "capsules",
+    "s", "s.", "syp", "syp.", "syr", "syr.", "syrup",
     "inj", "inj.", "injection",
     "susp", "susp.", "suspension",
-    "drop", "drops", "oint", "cream", "gel", "lotion", "solution", "sol"
+    "drop", "drops", "drops.", "oint", "oint.", "cream", "gel", "lotion", "solution", "sol"
 }
 RE_FREQ = re.compile(r"^(\d(?:\s?[-+]\s?\d){1,3}|od|bd|tds|tid|qid|hs|sos|prn|stat)$", re.I)       # 1+0+1, 1-0-1, OD, BD, TDS ...
 RE_DURATION = re.compile(r"^(\d+)\s*(day|days|d|week|weeks|wk|month|months)$", re.I)
@@ -35,6 +35,7 @@ RX_STOP_WORDS = {
     "with", "from", "this", "that", "who", "his", "her", "she", "him", "but", "out", "day", "days",
     "old", "done", "high", "low", "more", "less", "into", "timing", "evening", "morning", "night",
     "called", "difficultency", "demonstratory", "expiration", "thankig",
+    "tos", "sd", "tds", "qid", "od", "bd", "hs", "sos", "prn", "stat",
     # Salt modifiers from salt_parser
     "sodium", "potassium", "hydrochloride", "dihydrochloride", "maleate", "succinate",
     "tartrate", "fumarate", "besylate", "mesylate", "phosphate", "sulfate", "sulphate",
@@ -120,31 +121,41 @@ def parse_line(words: List[str], matcher: Optional[Callable] = None, min_score=8
         elif re.fullmatch(r"tab[a-z]{1,2}", lw): form = form or "tab"  # OCR often reads "tab x" as one token
         elif lw == "x": pass                                                    # filler in "x 5 days"
         elif RE_FREQ.match(w.replace(" ", "")) or RE_FREQ.match(lw): freq = freq or w
-        elif RE_DURATION.match(lw): duration = duration or w
-        elif re.fullmatch(r"\d+", lw) and nxt in PER: duration = duration or f"{w} {toks[i + 1]}"; i += 1      # "7 days" written as two words
+        elif RE_DURATION.match(lw):
+            dur_num = int(RE_DURATION.match(lw).group(1))
+            if dur_num <= 90:
+                duration = duration or w
+            else:
+                dose = dose or str(dur_num)
+        elif re.fullmatch(r"\d+", lw) and nxt in PER:
+            if int(w) <= 90:
+                duration = duration or f"{w} {toks[i + 1]}"
+            else:
+                dose = dose or w
+            i += 1      # "7 days" written as two words
         elif RE_DOSE.match(lw) and i > 0:
             dose = dose or (f"{w} {toks[i + 1]}" if nxt in UNITS else w); i += 1 if nxt in UNITS else 0
         else: rest.append((i, w))
         i += 1
 
     # Check for supporting items:
-    # 1. form word: (tab, cap, syp, syr, inj, drops, oint, cream)
+    # 1. form word: (t., tab, cap, syp, syr, inj, drops, oint, cream)
     has_form = bool(form or re.search(r"\b(tab|tabs|tablet|tablets|cap|caps|capsule|capsules|syp|syr|syrup|inj|injection|drops?|oint|ointment|cream)\b", line_text, re.I))
     # 2. dose with unit: (mg, ml, mcg, gm, iu, %)
     has_dose_with_unit = bool(re.search(r"(?:\b\d+(?:\.\d+)?\s*(?:mg|mcg|gm|g|ml|iu)\b|\b\d+(?:\.\d+)?\s*%)", line_text, re.I))
     # 3. frequency: (1+0+1, 1-0-1, OD, BD, TDS, HS, SOS)
     has_freq = bool(freq or re.search(r"\b(?:\d\s*[-+]\s*\d(?:\s*[-+]\s*\d){0,2}|od|bd|tds|tid|qid|hs|sos|prn|stat)\b", line_text, re.I))
     # 4. duration: (5 days, x 3d)
-    has_duration = bool(duration or re.search(r"(?:x\s*)?\b\d+\s*(?:day|days|d|week|weeks|wk|month|months)\b", line_text, re.I))
+    has_duration = bool(duration)
 
     has_supporting = bool(has_form or has_dose_with_unit or has_freq or has_duration)
 
     def requested_form_key(value):
         value = str(value or "").lower().strip(".,:;/")
         aliases = {
-            "tab": "tablet", "tabs": "tablet", "tablet": "tablet", "tablets": "tablet",
-            "cap": "capsule", "caps": "capsule", "capsule": "capsule", "capsules": "capsule",
-            "syp": "syrup", "syr": "syrup", "syrup": "syrup",
+            "t": "tablet", "tab": "tablet", "tabs": "tablet", "tablet": "tablet", "tablets": "tablet",
+            "c": "capsule", "cap": "capsule", "caps": "capsule", "capsule": "capsule", "capsules": "capsule",
+            "s": "syrup", "syp": "syrup", "syr": "syrup", "syrup": "syrup",
             "susp": "suspension", "suspension": "suspension",
             "inj": "injection", "injection": "injection",
             "drop": "drops", "drops": "drops", "oint": "ointment", "cream": "cream",
@@ -169,6 +180,7 @@ def parse_line(words: List[str], matcher: Optional[Callable] = None, min_score=8
     expected_form = requested_form_key(form)
     strength_match = re.search(r"\b(\d+(?:\.\d+)?)\s*(mg|mcg|gm|g|iu)\b", line_text, re.I)
     ratio_match = re.search(r"\b(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)\b", line_text)
+    bare_dose_match = re.fullmatch(r"\d+(?:\.\d+)?", str(dose or "").strip())
 
     def candidate_matches_strength(candidate):
         candidate_text = f"{candidate.get('name', '')} {candidate.get('salt', '')}"
@@ -188,14 +200,36 @@ def parse_line(words: List[str], matcher: Optional[Callable] = None, min_score=8
             # product strength when no explicit composition ratio was read.
             if expected_form in {"syrup", "suspension"} and unit.lower() == "ml":
                 return True
-            pattern = rf"\b{re.escape(amount)}\s*{re.escape(unit)}\b"
-            candidate_has_strength = bool(re.search(r"\b\d+(?:\.\d+)?\s*(?:mg|mcg|gm|g|iu)\b", candidate_text, re.I))
+            pattern = rf"\b{re.escape(amount)}\s*(?:{re.escape(unit)})?\b"
+            candidate_has_strength = bool(
+                re.search(r"\b\d+(?:\.\d+)?\s*(?:mg|mcg|gm|g|iu)\b", candidate_text, re.I)
+                or re.search(r"\b\d{2,4}(?:\.\d+)?\b", str(candidate.get("name", "")))
+            )
             return not candidate_has_strength or bool(re.search(pattern, candidate_text, re.I))
         return True
 
+    def _form_compatible_for_rx(req_form, cand_form):
+        if not req_form:
+            return True
+        if cand_form == req_form:
+            return True
+        if req_form == "syrup" and cand_form == "suspension":
+            return True
+        # Doctors routinely write "Tab. Pan-D" even when DB stores "Capsule PR"
+        if {req_form, cand_form} <= {"tablet", "capsule"}:
+            return True
+        return False
+
     best = None
     for k, (i, w) in enumerate(rest):                        # try single words and neighbour pairs ("Napa Extra")
-        for text in (w, f"{w} {rest[k+1][1]}" if k + 1 < len(rest) else None):
+        w_clean = re.sub(r"[^A-Za-z0-9]", "", w).lower()
+        pair_text = None
+        if k + 1 < len(rest):
+            w2 = rest[k + 1][1]
+            w2_clean = re.sub(r"[^A-Za-z0-9]", "", w2).lower()
+            if len(w_clean) >= 3 and len(w2_clean) >= 3 and w_clean not in RX_STOP_WORDS and w2_clean not in RX_STOP_WORDS:
+                pair_text = f"{w} {w2}"
+        for text in (w, pair_text):
             if not text or len(text) < 3 or matcher is None: continue
             clean_str = re.sub(r"[\.,:;/\-\s]", "", text).lower()
             if clean_str in RX_STOP_WORDS: continue
@@ -206,31 +240,75 @@ def parse_line(words: List[str], matcher: Optional[Callable] = None, min_score=8
                 continue
             c = matcher(text) or []
             if expected_form:
-                c = [candidate for candidate in c
-                     if candidate_form_key(candidate) == expected_form
-                     or (expected_form == "syrup" and candidate_form_key(candidate) == "suspension")]
+                c = [candidate for candidate in c if _form_compatible_for_rx(expected_form, candidate_form_key(candidate))]
+                # Prefer exact form match before compatible tablet<->capsule fallback
+                c.sort(key=lambda cand: (float(cand.get("score", 0)), candidate_form_key(cand) == expected_form), reverse=True)
             c = [candidate for candidate in c if candidate_matches_strength(candidate)]
+            if bare_dose_match and c:
+                dose_num = bare_dose_match.group(0)
+                dose_hits = [cand for cand in c if re.search(rf"\b{re.escape(dose_num)}\b", f"{cand.get('name', '')} {cand.get('salt', '')}")]
+                if dose_hits:
+                    c = dose_hits
+                elif any(re.search(r"\b\d{2,4}\b", str(cand.get("name", ""))) for cand in c):
+                    # Line explicitly specifies a numeric dose (e.g. 200 or 500) that conflicts with all numbered DB rows
+                    if int(float(dose_num)) >= 25:
+                        c = [cand for cand in c if not re.search(r"\b\d{2,4}\b", str(cand.get("name", "")))]
             matched_indexes = [i]
             if " " in text and k + 1 < len(rest):
                 matched_indexes.append(rest[k + 1][0])
             available_confidences = [token_confidences[j] for j in matched_indexes
                                      if j < len(token_confidences) and token_confidences[j] is not None]
             brand_ocr_confidence = min(available_confidences) if available_confidences else ocr_confidence
+            # Reject very low-confidence short fragments (e.g. garbled drops text -> "O-Cid")
+            if len(clean_alnum) <= 4 and brand_ocr_confidence is not None and float(brand_ocr_confidence) < 0.75:
+                continue
             # Favor precision by default. When TrOCR itself is confident and
             # the written dosage form and any explicit strength both agree,
             # allow a single strong-in-context fuzzy brand candidate through.
             strong_ocr_context = bool(expected_form and (word_confidences or ocr_confidence is not None))
             min_brand_score = max(95.0, float(min_score))
             contextual_candidate = False
-            if strong_ocr_context:
+            if strong_ocr_context and c:
                 contextual_confidence = brand_ocr_confidence is not None and float(brand_ocr_confidence) >= 0.82
-                brand_names = {str(x.get("brand") or x.get("name", "")).lower() for x in c}
-                if contextual_confidence and len(brand_names) == 1:
+                top_score = max(float(x.get("score", 0)) for x in c)
+                top_brands = {
+                    str(x.get("brand") or x.get("name", "")).lower()
+                    for x in c
+                    if float(x.get("score", 0)) >= top_score - 1.5
+                }
+                if contextual_confidence and len(top_brands) == 1:
                     min_brand_score = max(80.0, float(min_score))
                     contextual_candidate = True
             c = [candidate for candidate in c if float(candidate.get("score", 0)) >= min_brand_score]
+            # Option 3: Rescue long (>=8 char), confident (>=0.80) OCR brand tokens
+            # that closely match a single brand family (>=88% and >=6-char prefix),
+            # even if the line lacks a separate form/dose word (e.g. "oflazestoz").
+            long_brand_rescue = False
+            if not c and len(clean_alnum) >= 8 and (brand_ocr_confidence is None or float(brand_ocr_confidence) >= 0.80):
+                pool = matcher(text) or []
+                if expected_form:
+                    pool = [cand for cand in pool if _form_compatible_for_rx(expected_form, candidate_form_key(cand))]
+                pool = [cand for cand in pool if candidate_matches_strength(cand)]
+                pool = [cand for cand in pool if float(cand.get("score", 0)) >= 88.0]
+                if pool:
+                    max_sc = max(float(x.get("score", 0)) for x in pool)
+                    top_pool = [x for x in pool if float(x.get("score", 0)) >= max_sc - 1.5]
+                    top_brands = {str(x.get("brand") or "").lower() for x in top_pool if x.get("brand")}
+                    if len(top_brands) == 1:
+                        tb = next(iter(top_brands))
+                        tb_alnum = re.sub(r"[^a-z0-9]", "", tb)
+                        if len(tb_alnum) >= 6 and clean_alnum.lower()[:6] == tb_alnum[:6]:
+                            c = sorted(
+                                top_pool,
+                                key=lambda cand: (
+                                    re.sub(r"[^a-z0-9]", "", " ".join(str(cand.get("name", "")).split()[:2]).lower()) == clean_alnum.lower(),
+                                    float(cand.get("score", 0)),
+                                ),
+                                reverse=True,
+                            )
+                            long_brand_rescue = True
             if c and (best is None or c[0].get("score", 0) > best["cands"][0].get("score", 0)):
-                best = dict(read=text, cands=c, contextual_candidate=contextual_candidate)
+                best = dict(read=text, cands=c, contextual_candidate=contextual_candidate, long_brand_rescue=long_brand_rescue)
 
     is_medicine = False
     cands = []
@@ -242,9 +320,19 @@ def parse_line(words: List[str], matcher: Optional[Callable] = None, min_score=8
         word_len = len(clean_word)
         clean_lower = clean_word.lower()
 
-        # Require both strong brand evidence and a form/dose/frequency signal.
-        strong_brand = score >= 95.0 or (best.get("contextual_candidate") and score >= max(80.0, float(min_score)))
-        cond_a = (word_len >= 4 and strong_brand and has_supporting and clean_lower not in RX_STOP_WORDS)
+        # Require both strong brand evidence and a form/dose/frequency signal
+        # (duration alone is insufficient for short 4-letter tokens).
+        strong_brand = (
+            score >= 95.0
+            or (best.get("contextual_candidate") and score >= max(80.0, float(min_score)))
+            or bool(best.get("long_brand_rescue"))
+        )
+        strong_supporting = bool(
+            has_form or has_dose_with_unit or has_freq
+            or (has_duration and word_len >= 5)
+            or best.get("long_brand_rescue")
+        )
+        cond_a = (word_len >= 4 and strong_brand and strong_supporting and clean_lower not in RX_STOP_WORDS)
         if cond_a:
             is_medicine = True
             cands = best["cands"][:3]
@@ -282,6 +370,7 @@ class HandwrittenTrOCR:
         if self.dev == "cuda": pv = pv.half()
         tk = self.proc.tokenizer
         out = self.model.generate(pv, max_length=48, num_beams=beams, output_scores=True, return_dict_in_generate=True,
+                                  no_repeat_ngram_size=3, repetition_penalty=1.2,
                                   decoder_start_token_id=tk.sep_token_id, eos_token_id=tk.sep_token_id, pad_token_id=tk.pad_token_id)
         texts = [self._tidy(t) for t in tk.batch_decode(out.sequences, skip_special_tokens=True)]
         sc = getattr(out, "sequences_scores", None); conf = torch.exp(sc).tolist() if sc is not None else [1.0] * len(texts)
@@ -294,10 +383,10 @@ class HandwrittenTrOCR:
             xs, ys = [p[0] for p in pts], [p[1] for p in pts]; boxes.append((int(min(xs)), int(min(ys)), int(max(xs)), int(max(ys))))
         # B3: Skip boxes smaller than 12x12 px
         boxes = [b for b in boxes if (b[2] - b[0]) >= 12 and (b[3] - b[1]) >= 12]
-        # B3: Cap at 40 boxes (sort top-to-bottom then left-to-right to preserve reading order)
-        if len(boxes) > 40:
+        # B3: Cap at 65 boxes (sort top-to-bottom then left-to-right to preserve reading order)
+        if len(boxes) > 65:
             boxes.sort(key=lambda b: (b[1], b[0]))
-            boxes = boxes[:40]
+            boxes = boxes[:65]
         return boxes
 
     def read_prescription(self, photo, matcher=None, beams=2, min_score=80.0):

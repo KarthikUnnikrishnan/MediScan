@@ -58,6 +58,9 @@ _COMMON_OCR_WORD_CORRECTIONS = {
     'augmentin625': 'augmentin 625',
     'augmentin': 'augmentin',
     'crocin': 'crocin',
+    'povidonelodine': 'povidone iodine',
+    'lodine': 'iodine',
+    'phzer': 'pfizer',
 }
 
 
