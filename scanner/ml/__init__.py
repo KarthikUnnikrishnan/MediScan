@@ -511,7 +511,7 @@ def match_word(text: str) -> List[Dict[str, Any]]:
 
     if exact_match:
         seen_brands.add(clean)
-        mids = brand_index.brand_to_ids.get(clean, [])[:15]
+        mids = brand_index.brand_to_ids.get(clean, [])[:60]
         rows = brand_index.get_medicines_by_ids(mids)
         for r in rows:
             candidates.append({

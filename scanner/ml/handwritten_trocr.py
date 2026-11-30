@@ -139,8 +139,8 @@ def parse_line(words: List[str], matcher: Optional[Callable] = None, min_score=8
         i += 1
 
     # Check for supporting items:
-    # 1. form word: (t., tab, cap, syp, syr, inj, drops, oint, cream)
-    has_form = bool(form or re.search(r"\b(tab|tabs|tablet|tablets|cap|caps|capsule|capsules|syp|syr|syrup|inj|injection|drops?|oint|ointment|cream)\b", line_text, re.I))
+    # 1. form word: (t., tab, cap, syp, syr, inj, drops, oint, cream, gel, lotion, sol)
+    has_form = bool(form or re.search(r"\b(tab|tabs|tablet|tablets|cap|caps|capsule|capsules|syp|syr|syrup|inj|injection|drops?|oint|ointment|cream|gel|lotion|solution)\b", line_text, re.I))
     # 2. dose with unit: (mg, ml, mcg, gm, iu, %)
     has_dose_with_unit = bool(re.search(r"(?:\b\d+(?:\.\d+)?\s*(?:mg|mcg|gm|g|ml|iu)\b|\b\d+(?:\.\d+)?\s*%)", line_text, re.I))
     # 3. frequency: (1+0+1, 1-0-1, OD, BD, TDS, HS, SOS)
@@ -280,10 +280,32 @@ def parse_line(words: List[str], matcher: Optional[Callable] = None, min_score=8
                     min_brand_score = max(80.0, float(min_score))
                     contextual_candidate = True
             c = [candidate for candidate in c if float(candidate.get("score", 0)) >= min_brand_score]
+            # Re-rank candidates using variant/suffix tokens on the same line (e.g. PT, RT, OZ, 625, 40)
+            if c:
+                matched_clean = re.sub(r"[^a-z0-9]", "", text.lower())
+                line_variant_tokens = []
+                for tok_v in toks:
+                    tv = re.sub(r"[^a-z0-9]", "", tok_v.lower())
+                    if len(tv) >= 2 and tv != matched_clean and tv not in FORMS and tv not in RX_STOP_WORDS:
+                        line_variant_tokens.append(tv)
+
+                def _variant_rank(cand):
+                    cname_words = [re.sub(r"[^a-z0-9]", "", w.lower()) for w in str(cand.get("name", "")).split()]
+                    overlap = sum(1 for tv in line_variant_tokens if tv in cname_words)
+                    form_hit = bool(expected_form and candidate_form_key(cand) == expected_form)
+                    has_salt = bool((cand.get("salt") or "").strip())
+                    return (float(cand.get("score", 0)), overlap, form_hit, has_salt)
+
+                c.sort(key=_variant_rank, reverse=True)
             # Option 3: Rescue long (>=8 char), confident (>=0.80) OCR brand tokens
             # that closely match a single brand family (>=88% and >=6-char prefix),
-            # even if the line lacks a separate form/dose word (e.g. "oflazestoz").
+            # OR exact 100%-matching non-salt, non-English brands (>=7 chars, conf>=0.78, e.g. "Hexigel").
             long_brand_rescue = False
+            if c and not has_supporting and len(clean_alnum) >= 7 and (brand_ocr_confidence is None or float(brand_ocr_confidence) >= 0.78):
+                if float(c[0].get("score", 0)) >= 100.0:
+                    from .medicine_matcher import get_english_words, COMMON_SALTS
+                    if clean_alnum.lower() not in get_english_words() and clean_alnum.upper() not in COMMON_SALTS:
+                        long_brand_rescue = True
             if not c and len(clean_alnum) >= 8 and (brand_ocr_confidence is None or float(brand_ocr_confidence) >= 0.80):
                 pool = matcher(text) or []
                 if expected_form:

@@ -41,6 +41,17 @@ class HandwrittenLineMatchingTests(SimpleTestCase):
                 {"name": "Oflazest 200mg Tablet", "brand": "OFLAZEST", "salt": "ofloxacin (200mg)", "score": 88.9},
                 {"name": "Oflazest OZ 200mg/500mg Tablet", "brand": "OFLAZEST", "salt": "ofloxacin (200mg) + ornidazole (500mg)", "score": 88.9},
             ],
+            "zerodol": [
+                {"name": "Zerodol TH 4 Tablet", "brand": "ZERODOL", "salt": "aceclofenac (100mg) + thiocolchicoside (4mg)", "score": 100.0},
+                {"name": "Zerodol PT Tablet", "brand": "ZERODOL", "salt": "aceclofenac (100mg) + paracetamol (325mg)", "score": 100.0},
+            ],
+            "normaxin": [
+                {"name": "Normaxin Tablet", "brand": "NORMAXIN", "salt": "chlordiazepoxide (5mg)", "score": 100.0},
+                {"name": "Normaxin RT Capsule", "brand": "NORMAXIN", "salt": "chlordiazepoxide (5mg) + clidinium (2.5mg)", "score": 100.0},
+            ],
+            "hexigel": [
+                {"name": "Hexigel Mouth Gel", "brand": "HEXIGEL", "salt": "chlorhexidine gluconate (1% w/w)", "score": 100.0},
+            ],
         }
         return catalogue.get(key, [])
 
@@ -148,3 +159,16 @@ class HandwrittenLineMatchingTests(SimpleTestCase):
         )
         self.assertTrue(result["is_medicine"])
         self.assertEqual(result["candidates"][0]["name"], "Oflazest OZ 200mg/500mg Tablet")
+
+    def test_variant_tokens_and_exact_topical_brand_selection(self):
+        z_res = parse_line(["Tablet", "Zerodol", "PT"], matcher=self.matcher)
+        self.assertTrue(z_res["is_medicine"])
+        self.assertEqual(z_res["candidates"][0]["name"], "Zerodol PT Tablet")
+
+        n_res = parse_line(["Normaxin", "-RT", "0-0-1", "Rif"], matcher=self.matcher)
+        self.assertTrue(n_res["is_medicine"])
+        self.assertEqual(n_res["candidates"][0]["name"], "Normaxin RT Capsule")
+
+        h_res = parse_line(["Advi", "Hexigel", "Gium", "Pair", "to"], matcher=self.matcher, word_confidences=[0.822, 0.79, 0.84, 0.73])
+        self.assertTrue(h_res["is_medicine"])
+        self.assertEqual(h_res["candidates"][0]["name"], "Hexigel Mouth Gel")
